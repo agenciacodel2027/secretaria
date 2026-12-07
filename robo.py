@@ -284,7 +284,7 @@ AJUDA = ("Oi! Sou a sua secretária. É só me escrever do jeito que você fala:
          "• <i>pessoal: dentista quinta 15h</i> (marca como pessoal 👤)\n\n"
          "Comandos:\n"
          "<b>lista</b> · tudo o que falta\n<b>pessoal</b> · só os compromissos pessoais (👤)\n<b>hoje</b> · <b>amanhã</b> · <b>semana</b>\n"
-         "<b>feito 3</b> · marca a 3 como feita\n<b>adiar 3 sexta 10h</b> · muda a data\n<b>apagar 3</b> · tira da agenda\n<b>dívidas</b> · o que você deve (<b>devo 500 pro Fulano</b>, <b>paguei 200 pro Fulano</b>)\n<b>despesas</b> · as contas fixas do mês\n\n"
+         "<b>feito 3</b> · marca a 3 como feita\n<b>adiar 3 sexta 10h</b> · muda a data\n<b>apagar 3</b> · tira da agenda\n<b>dívidas</b> · o que você deve (<b>devo 500 pro Fulano</b>, <b>paguei 200 pro Fulano</b>)\n<b>despesas</b> · as contas fixas do mês\n<b>plano</b> · o plano para sair das dívidas\n\n"
          "Eu te lembro na véspera às 19h, de manhã no dia (7h) e 1 hora antes do horário. "
          "Dica: aperte o microfone do teclado do celular e fale, que ele escreve para você.")
 
@@ -330,6 +330,9 @@ def lista_fixas(est):
 
 def tratar_divida(est, texto, n):
     est.setdefault("dividas", [])
+    if n in ("plano", "plano das dividas", "como resolver", "o plano"):
+        p = est.get("plano") or []
+        return ("🧭 <b>Plano para resolver as dívidas</b>\n\n" + "\n\n".join(html.escape(x) for x in p)) if p else "Ainda não tem plano anotado."
     if n in ("despesas", "fixas", "despesas fixas", "contas", "contas fixas", "gastos", "gastos fixos"):
         return lista_fixas(est)
     if n in ("dividas", "divida", "o que devo", "o que eu devo", "quanto devo", "quanto eu devo", "devendo"):

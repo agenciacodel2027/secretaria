@@ -1,13 +1,12 @@
 # Robô secretária da agência.
 # Roda sozinho no GitHub Actions (de 5 em 5 minutos), sem PC ligado e sem o Claude.
-# - Lê as mensagens que você manda para o bot no Telegram e anota na agenda.
+# - Lê as mensagens (texto ou áudio) que você manda no WhatsApp e anota na agenda.
 # - Lembra com antecedência: na véspera à noite, de manhã no dia e 1 hora antes.
 # - De manhã manda o resumo: atrasadas, hoje, amanhã, clientes para retornar, sites fora do ar.
 # A agenda fica no repositório PRIVADO agencia-dados (secretaria.json).
 # Nada pessoal é impresso no log (o repositório do robô é público).
 import base64, datetime as dt, html, json, os, re, sys, unicodedata, urllib.error, urllib.parse, urllib.request
 
-TG = os.environ.get("TELEGRAM_TOKEN", "")
 GH = os.environ.get("DADOS_TOKEN", "")
 REPO_DADOS = os.environ.get("REPO_DADOS", "agenciacodel2027/agencia-dados")
 ARQ = "secretaria.json"
@@ -68,22 +67,78 @@ def ler_dados_plataforma():
         return {}
 
 
-# ---------------- Telegram ----------------
-def tg(metodo, **p):
-    req = urllib.request.Request("https://api.telegram.org/bot" + TG + "/" + metodo, data=urllib.parse.urlencode(p).encode())
+# ---------------- WhatsApp (API oficial da Meta) ----------------
+WA_TOKEN = os.environ.get("WHATSAPP_TOKEN", "")
+WA_FONE = os.environ.get("WHATSAPP_PHONE_ID", "")
+WA_DONO = re.sub(r"\D", "", os.environ.get("WHATSAPP_DONO", ""))
+WA_MODELO = os.environ.get("WHATSAPP_MODELO", "lembrete_agenda")
+GRAPH = "https://graph.facebook.com/v21.0/"
+
+
+def graph(metodo, caminho, dados=None):
+    req = urllib.request.Request(GRAPH + caminho, method=metodo, data=json.dumps(dados).encode() if dados is not None else None,
+                                 headers={"Authorization": "Bearer " + WA_TOKEN, "Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=40) as r:
-            return json.loads(r.read())
+            return r.status, json.loads(r.read() or b"{}")
     except urllib.error.HTTPError as e:
         try:
-            return json.loads(e.read())
+            return e.code, json.loads(e.read())
         except Exception:
-            return {"ok": False}
+            return e.code, {}
+
+
+def para_whats(texto):
+    """O texto do robô vem com <b> e <i>; o WhatsApp usa *negrito* e _itálico_."""
+    t = re.sub(r"</?b>", "*", texto)
+    t = re.sub(r"</?i>", "_", t)
+    return html.unescape(t)
+
+
+JANELA = {"aberta": False}
 
 
 def enviar(chat, texto):
-    for i in range(0, len(texto), 3800):
-        tg("sendMessage", chat_id=chat, text=texto[i:i + 3800], parse_mode="HTML", disable_web_page_preview="true")
+    """Dentro de 24 h da última mensagem dele, manda texto livre. Fora disso, o WhatsApp só aceita modelo aprovado."""
+    corpo = para_whats(texto)
+    if JANELA["aberta"]:
+        for i in range(0, len(corpo), 4000):
+            st, j = graph("POST", WA_FONE + "/messages", {"messaging_product": "whatsapp", "to": chat, "type": "text",
+                                                          "text": {"body": corpo[i:i + 4000], "preview_url": False}})
+            if st >= 300:
+                print("aviso: WhatsApp recusou texto (%s)" % st)
+        return
+    linha_unica = re.sub(r"\s*\n+\s*", " · ", corpo).strip(" ·")[:1000]
+    st, j = graph("POST", WA_FONE + "/messages", {"messaging_product": "whatsapp", "to": chat, "type": "template",
+                                                  "template": {"name": WA_MODELO, "language": {"code": "pt_BR"},
+                                                               "components": [{"type": "body", "parameters": [{"type": "text", "text": linha_unica}]}]}})
+    if st >= 300:
+        print("aviso: WhatsApp recusou o modelo (%s)" % st)
+
+
+def baixar_audio(media_id):
+    st, j = graph("GET", media_id)
+    if st != 200 or not j.get("url"):
+        return None
+    req = urllib.request.Request(j["url"], headers={"Authorization": "Bearer " + WA_TOKEN, "User-Agent": "secretaria"})
+    caminho = "/tmp/audio_%s.ogg" % re.sub(r"\W", "", media_id)
+    with urllib.request.urlopen(req, timeout=60) as r, open(caminho, "wb") as f:
+        f.write(r.read())
+    return caminho
+
+
+def transcrever(caminho):
+    """Áudio vira texto no próprio robô (Whisper livre, sem IA paga)."""
+    try:
+        import subprocess
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "faster-whisper"], check=True, timeout=240)
+        from faster_whisper import WhisperModel
+        modelo = WhisperModel("small", device="cpu", compute_type="int8", download_root="/tmp/whisper")
+        partes, _ = modelo.transcribe(caminho, language="pt", vad_filter=True)
+        return " ".join(p.text.strip() for p in partes).strip()
+    except Exception as e:
+        print("aviso: não transcrevi o áudio (%s)" % type(e).__name__)
+        return ""
 
 
 # ---------------- Entender a frase (sem IA) ----------------
@@ -276,7 +331,7 @@ def achar(est, n):
     return next((t for t in est["tarefas"] if t["n"] == n and not t.get("feito")), None)
 
 
-AJUDA = ("Oi! Sou a sua secretária. É só me escrever do jeito que você fala:\n\n"
+AJUDA = ("Oi! Sou a sua secretária. Pode escrever ou mandar áudio. É só me escrever do jeito que você fala:\n\n"
          "• <i>reunião com a Nova Kasa amanhã às 14h</i>\n"
          "• <i>pagar o DAS dia 20</i>\n"
          "• <i>ligar pro Emanuel sexta 9h, me avisa 2 horas antes</i>\n"
@@ -286,7 +341,7 @@ AJUDA = ("Oi! Sou a sua secretária. É só me escrever do jeito que você fala:
          "<b>lista</b> · tudo o que falta\n<b>pessoal</b> · só os compromissos pessoais (👤)\n<b>hoje</b> · <b>amanhã</b> · <b>semana</b>\n"
          "<b>feito 3</b> · marca a 3 como feita\n<b>adiar 3 sexta 10h</b> · muda a data\n<b>apagar 3</b> · tira da agenda\n<b>dívidas</b> · o que você deve (<b>devo 500 pro Fulano</b>, <b>paguei 200 pro Fulano</b>)\n<b>despesas</b> · as contas fixas do mês\n<b>plano</b> · o plano para sair das dívidas\n\n"
          "Eu te lembro na véspera às 19h, de manhã no dia (7h) e 1 hora antes do horário. "
-         "Dica: aperte o microfone do teclado do celular e fale, que ele escreve para você.")
+         "Pode mandar áudio que eu escuto e anoto.")
 
 
 # ---------------- Dívidas ----------------
@@ -364,7 +419,7 @@ def tratar_divida(est, texto, n):
 def tratar(est, texto, ref):
     """Responde uma mensagem do dono. Devolve o texto da resposta."""
     n = sem_acento(texto.strip()).strip(" .!?")
-    if n in ("/start", "/ajuda", "ajuda", "oi", "ola", "bom dia", "boa tarde", "boa noite", "menu"):
+    if n in ("/start", "/ajuda", "ajuda", "oi", "ola", "oi secretaria", "ola secretaria", "secretaria", "bom dia", "boa tarde", "boa noite", "menu"):
         return AJUDA
     if n in ("lista", "/lista", "tudo", "o que tenho", "o que eu tenho", "o que falta", "pendencias", "agenda"):
         ps = pendentes(est)
@@ -423,7 +478,7 @@ def tratar(est, texto, ref):
         bruto = bruto[mp.end():]
     txt, q, tem_hora, antes = entender(bruto, ref)
     est["seq"] = est.get("seq", 0) + 1
-    t = {"n": est["seq"], "texto": txt, "quando": q, "criado": ref.isoformat(), "feito": "", "avisos": {}, "origem": "telegram", "tipo": forcado or tipo_de(bruto)}
+    t = {"n": est["seq"], "texto": txt, "quando": q, "criado": ref.isoformat(), "feito": "", "avisos": {}, "origem": "whatsapp", "tipo": forcado or tipo_de(bruto)}
     if antes:
         t["antes"] = antes
     est["tarefas"].append(t)
@@ -538,32 +593,51 @@ def manter_vivo(ref):
 
 
 def rodar():
-    if not TG or not GH:
-        sys.exit("ERRO: faltam as chaves TELEGRAM_TOKEN e DADOS_TOKEN.")
+    if not WA_TOKEN or not WA_FONE or not GH:
+        sys.exit("ERRO: faltam as chaves WHATSAPP_TOKEN, WHATSAPP_PHONE_ID e DADOS_TOKEN.")
     est, sha = carregar()
     ref = agora()
     mudou = False
     novas = 0
-    # 1) mensagens novas
-    r = tg("getUpdates", offset=est.get("offset", 0), timeout=0, allowed_updates='["message"]')
-    for u in r.get("result", []):
-        est["offset"] = u["update_id"] + 1
+    if WA_DONO and est.get("dono") != WA_DONO:
+        est["dono"] = WA_DONO
         mudou = True
-        msg = u.get("message") or {}
-        chat = (msg.get("chat") or {}).get("id")
-        texto = msg.get("text") or msg.get("caption") or ""
+    ult = est.get("ultima_entrada")
+    JANELA["aberta"] = bool(ult) and ref - dt.datetime.fromisoformat(ult) < dt.timedelta(hours=23, minutes=30)
+    # 1) mensagens novas (a ponte do WhatsApp entrega aqui)
+    try:
+        entrada = json.loads(os.environ.get("ENTRADA") or "[]")
+    except ValueError:
+        entrada = []
+    vistos = est.setdefault("vistos", [])
+    for msg in entrada:
+        if msg.get("id") in vistos:
+            continue
+        vistos.append(msg.get("id"))
+        del vistos[:-80]
+        mudou = True
+        chat = re.sub(r"\D", "", str(msg.get("de", "")))
         if not chat:
             continue
         if est.get("dono") is None:
-            if texto.strip().lower().startswith("/start"):
-                est["dono"] = chat
-                enviar(chat, "✔ Pronto, agora eu trabalho só para você.\n\n" + AJUDA)
-            continue
+            est["dono"] = chat
         if chat != est["dono"]:
-            enviar(chat, "Este é um robô particular.")
+            continue  # número de outra pessoa: o robô é só seu
+        est["ultima_entrada"] = ref.isoformat()
+        JANELA["aberta"] = True
+        texto = msg.get("texto") or ""
+        if msg.get("audio"):
+            arq = baixar_audio(msg["audio"])
+            texto = transcrever(arq) if arq else ""
+            if not texto:
+                enviar(chat, "Não consegui entender o áudio. Pode mandar de novo ou escrever?")
+                continue
+            resp = tratar(est, texto, ref)
+            enviar(chat, "🎙 <i>Entendi:</i> " + html.escape(texto) + "\n\n" + resp)
+            novas += 1
             continue
         if not texto.strip():
-            enviar(chat, "Por enquanto eu só entendo texto. Aperte o microfone do teclado e fale, que ele vira texto. 🙂")
+            enviar(chat, "Por enquanto eu entendo texto e áudio. 🙂")
             continue
         novas += 1
         enviar(chat, tratar(est, texto, ref))

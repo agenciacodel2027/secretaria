@@ -71,6 +71,12 @@ def ler_dados_plataforma():
 WA_TOKEN = os.environ.get("WHATSAPP_TOKEN", "")
 WA_FONE = os.environ.get("WHATSAPP_PHONE_ID", "")
 WA_DONO = re.sub(r"\D", "", os.environ.get("WHATSAPP_DONO", ""))
+
+
+def sem9(n):
+    """Celular do Brasil chega às vezes sem o 9 (55 34 9721-1050): compara sem ele."""
+    n = re.sub(r"\D", "", str(n or ""))
+    return n[:4] + n[5:] if len(n) == 13 and n.startswith("55") and n[4] == "9" else n
 WA_MODELO = os.environ.get("WHATSAPP_MODELO", "lembrete_agenda")
 GRAPH = "https://graph.facebook.com/v21.0/"
 
@@ -621,7 +627,7 @@ def rodar():
             continue
         if est.get("dono") is None:
             est["dono"] = chat
-        if chat != est["dono"]:
+        if sem9(chat) != sem9(est["dono"]):
             continue  # número de outra pessoa: o robô é só seu
         est["ultima_entrada"] = ref.isoformat()
         JANELA["aberta"] = True

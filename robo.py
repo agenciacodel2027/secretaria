@@ -284,7 +284,7 @@ AJUDA = ("Oi! Sou a sua secretária. É só me escrever do jeito que você fala:
          "• <i>pessoal: dentista quinta 15h</i> (marca como pessoal 👤)\n\n"
          "Comandos:\n"
          "<b>lista</b> · tudo o que falta\n<b>pessoal</b> · só os compromissos pessoais (👤)\n<b>hoje</b> · <b>amanhã</b> · <b>semana</b>\n"
-         "<b>feito 3</b> · marca a 3 como feita\n<b>adiar 3 sexta 10h</b> · muda a data\n<b>apagar 3</b> · tira da agenda\n<b>dívidas</b> · o que você deve (<b>devo 500 pro Fulano</b>, <b>paguei 200 pro Fulano</b>)\n\n"
+         "<b>feito 3</b> · marca a 3 como feita\n<b>adiar 3 sexta 10h</b> · muda a data\n<b>apagar 3</b> · tira da agenda\n<b>dívidas</b> · o que você deve (<b>devo 500 pro Fulano</b>, <b>paguei 200 pro Fulano</b>)\n<b>despesas</b> · as contas fixas do mês\n\n"
          "Eu te lembro na véspera às 19h, de manhã no dia (7h) e 1 hora antes do horário. "
          "Dica: aperte o microfone do teclado do celular e fale, que ele escreve para você.")
 
@@ -316,8 +316,22 @@ def lista_dividas(est):
     return "\n".join(lin)
 
 
+def lista_fixas(est):
+    fs = est.get("fixas", [])
+    if not fs:
+        return "Nenhuma despesa fixa anotada."
+    tot = sum(f["valor"] for f in fs if f.get("valor"))
+    lin = ["🏠 <b>Despesas fixas do mês</b>"]
+    for f in fs:
+        lin.append("• %s — %s%s" % (html.escape(f["nome"]), reais(f.get("valor")), (" · <i>" + html.escape(f["obs"]) + "</i>") if f.get("obs") else ""))
+    lin.append("\nTotal por mês: <b>%s</b>" % reais(tot))
+    return "\n".join(lin)
+
+
 def tratar_divida(est, texto, n):
     est.setdefault("dividas", [])
+    if n in ("despesas", "fixas", "despesas fixas", "contas", "contas fixas", "gastos", "gastos fixos"):
+        return lista_fixas(est)
     if n in ("dividas", "divida", "o que devo", "o que eu devo", "quanto devo", "quanto eu devo", "devendo"):
         return lista_dividas(est)
     m = re.match(r"^(?:to |tou |estou |eu )?(?:devo|devendo|to devendo)\s+(?:uns |umas |acho que |mais ou menos |cerca de )*(r\$ ?)?([\d.,]+\s*(?:mil)?)?\s*(?:reais )?(?:la |lá |ali )?(?:pro|pra|para|ao|a|à|o|na|no|nas|nos|do|da|dos|das|de)\s+(.+)$", n)

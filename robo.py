@@ -131,7 +131,7 @@ def enviar(chat, texto):
             st, j = graph("POST", WA_FONE + "/messages", {"messaging_product": "whatsapp", "to": chat, "type": "text",
                                                           "text": {"body": corpo[i:i + 4000], "preview_url": False}})
             if st >= 300:
-                print("aviso: WhatsApp recusou texto (%s)" % st)
+                print("aviso: WhatsApp recusou texto (%s) %s" % (st, str((j or {}).get("error", {}).get("code", ""))))
         return
     linha_unica = re.sub(r"\s*\n+\s*", " · ", corpo).strip(" ·")[:1000]
     st, j = graph("POST", WA_FONE + "/messages", {"messaging_product": "whatsapp", "to": chat, "type": "template",
@@ -655,6 +655,7 @@ def rodar():
             est["dono"] = chat
         if sem9(chat) != sem9(est["dono"]):
             continue  # número de outra pessoa: o robô é só seu
+        chat = est["dono"]  # responde sempre no número cadastrado (o WhatsApp manda sem o 9)
         est["ultima_entrada"] = ref.isoformat()
         JANELA["aberta"] = True
         texto = msg.get("texto") or ""

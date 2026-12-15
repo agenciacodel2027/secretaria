@@ -55,7 +55,8 @@ FERRAMENTAS = [
 
 
 def ligado():
-    return bool(CHAVE)
+    # Sem crédito na conta da IA, ela fica desligada e a Rosinha volta a ser só de comandos (grátis).
+    return bool(CHAVE) and os.environ.get("ROSINHA_IA", "ligada") != "desligada" and "crédito" not in ULTIMO_ERRO["txt"]
 
 
 def _contexto(est, ref, extras):

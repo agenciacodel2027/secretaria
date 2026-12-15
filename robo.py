@@ -516,7 +516,7 @@ def tratar(est, texto, ref):
         r = cerebro.pensar(est, texto, ref, extras, lambda t: anotar_tarefa(est, t, ref))
         if r:
             return r
-        if not re.match(r"^(anota|anotar|lembra|lembrar|marca|marcar|agenda|agendar|reuniao|reunião)\b", sem_acento(texto.strip()), flags=re.I):
+        if "crédito" not in cerebro.ULTIMO_ERRO["txt"] and not re.match(r"^(anota|anotar|lembra|lembrar|marca|marcar|agenda|agendar|reuniao|reunião)\b", sem_acento(texto.strip()), flags=re.I):
             return ("🤖 Minha parte inteligente está fora agora (%s). Para eu anotar, comece com <b>anota</b>. "
                     "Comandos: hoje, semana, lista, dívidas." % (cerebro.ULTIMO_ERRO["txt"] or "sem conexão"))
     # tarefa nova

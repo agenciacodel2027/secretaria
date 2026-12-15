@@ -357,6 +357,81 @@ def achar(est, n):
     return next((t for t in est["tarefas"] if t["n"] == n and not t.get("feito")), None)
 
 
+# ---------------- Rascunhos (posts e site) que esperam o "aprovo" ----------------
+RASC = {"arq": "secretaria-rascunhos.json", "lista": None, "sha": None, "mudou": False}
+
+
+def rasc_carregar():
+    st, j = gh("GET", "/contents/" + RASC["arq"])
+    if st == 200:
+        RASC["lista"] = json.loads(base64.b64decode(j["content"]).decode("utf-8"))
+        RASC["sha"] = j["sha"]
+    else:
+        RASC["lista"] = []
+
+
+def rasc_guardar():
+    if not RASC["mudou"]:
+        return
+    corpo = {"message": "Rosinha: rascunhos", "content": base64.b64encode(
+        json.dumps(RASC["lista"], ensure_ascii=False, indent=1).encode("utf-8")).decode()}
+    if RASC["sha"]:
+        corpo["sha"] = RASC["sha"]
+    st, _ = gh("PUT", "/contents/" + RASC["arq"], corpo)
+    if st >= 300:
+        print("aviso: não salvei os rascunhos (%s)" % st)
+
+
+def rasc_previa(r):
+    onde = {"instagram": "📸 Instagram", "facebook": "📘 Facebook", "site": "🌐 Site", "tiktok": "🎵 TikTok"}.get(
+        (r.get("canal") or "").lower(), "📝 " + (r.get("canal") or "Post"))
+    perfil = (" · " + html.escape(r["perfil"])) if r.get("perfil") else ""
+    quando = (" · <i>" + html.escape(r["quando"]) + "</i>") if r.get("quando") else ""
+    img = ("\n🖼 " + html.escape(r["imagem"])) if r.get("imagem") else ""
+    return ("<b>Rascunho R%d</b> · %s%s%s\n\n%s%s\n\nPara publicar: <b>aprovo R%d</b> · Para descartar: <b>recuso R%d</b>"
+            % (r["n"], onde, perfil, quando, html.escape(r.get("texto") or ""), img, r["n"], r["n"]))
+
+
+def rasc_novos():
+    """Rascunhos que chegaram (de mim, do robô de redes ou do site): avisa o Marcão uma vez."""
+    saida = []
+    for r in RASC["lista"] or []:
+        if r.get("status") == "novo":
+            saida.append(rasc_previa(r))
+            r["status"] = "avisado"
+            RASC["mudou"] = True
+    return saida
+
+
+def rasc_comando(n, ref):
+    m = re.match(r"^(aprovo|aprovado|aprova|recuso|recusado|descarta|nao aprovo)\s*r?\s*(\d+)?$", n)
+    if n in ("rascunhos", "rascunho", "posts", "aprovar"):
+        ps = [r for r in RASC["lista"] or [] if r.get("status") in ("novo", "avisado")]
+        if not ps:
+            return "Nenhum rascunho esperando o seu OK. ✅"
+        return "\n\n".join(rasc_previa(r) for r in ps)
+    if not m:
+        return None
+    espera = [r for r in RASC["lista"] or [] if r.get("status") in ("novo", "avisado")]
+    if m.group(2):
+        alvo = [r for r in espera if r["n"] == int(m.group(2))]
+    else:
+        alvo = espera if len(espera) == 1 else []
+    if not alvo:
+        if not espera:
+            return "Não tem rascunho esperando. ✅"
+        return "Qual deles? Mande <b>aprovo R%d</b> (ou veja todos com <b>rascunhos</b>)." % espera[0]["n"]
+    r = alvo[0]
+    aprovou = m.group(1).startswith("aprov")
+    r["status"] = "aprovado" if aprovou else "recusado"
+    r["decidido"] = ref.isoformat()
+    RASC["mudou"] = True
+    if aprovou:
+        return "✅ <b>R%d aprovado.</b> Vai para a fila de publicação%s." % (
+            r["n"], (" no horário marcado (" + html.escape(r["quando"]) + ")") if r.get("quando") else "")
+    return "🗑 R%d descartado. Nada foi publicado." % r["n"]
+
+
 AJUDA = ("Oi! Sou a sua secretária. Pode escrever ou mandar áudio. É só me escrever do jeito que você fala:\n\n"
          "• <i>reunião com a Nova Kasa amanhã às 14h</i>\n"
          "• <i>pagar o DAS dia 20</i>\n"
@@ -365,7 +440,7 @@ AJUDA = ("Oi! Sou a sua secretária. Pode escrever ou mandar áudio. É só me e
          "• <i>pessoal: dentista quinta 15h</i> (marca como pessoal 👤)\n\n"
          "Comandos:\n"
          "<b>lista</b> · tudo o que falta\n<b>pessoal</b> · só os compromissos pessoais (👤)\n<b>hoje</b> · <b>amanhã</b> · <b>semana</b>\n"
-         "<b>feito 3</b> · marca a 3 como feita\n<b>adiar 3 sexta 10h</b> · muda a data\n<b>apagar 3</b> · tira da agenda\n<b>dívidas</b> · o que você deve (<b>devo 500 pro Fulano</b>, <b>paguei 200 pro Fulano</b>)\n<b>despesas</b> · as contas fixas do mês\n<b>plano</b> · o plano para sair das dívidas\n\n"
+         "<b>feito 3</b> · marca a 3 como feita\n<b>adiar 3 sexta 10h</b> · muda a data\n<b>apagar 3</b> · tira da agenda\n<b>dívidas</b> · o que você deve (<b>devo 500 pro Fulano</b>, <b>paguei 200 pro Fulano</b>)\n<b>despesas</b> · as contas fixas do mês\n<b>plano</b> · o plano para sair das dívidas\n<b>rascunhos</b> · posts e mudanças do site esperando o seu OK (<b>aprovo R2</b>, <b>recuso R2</b>)\n\n"
          "Eu te lembro na véspera às 19h, de manhã no dia (7h) e 1 hora antes do horário. "
          "Pode mandar áudio que eu escuto e anoto.")
 
@@ -458,6 +533,10 @@ def anotar_tarefa(est, texto, ref):
 def tratar(est, texto, ref):
     """Responde uma mensagem do dono. Devolve o texto da resposta."""
     n = sem_acento(texto.strip()).strip(" .!?")
+    if RASC["lista"] is not None:
+        rr = rasc_comando(n.lower(), ref)
+        if rr:
+            return rr
     if n in ("/start", "/ajuda", "ajuda", "oi", "ola", "oi secretaria", "ola secretaria", "secretaria", "bom dia", "boa tarde", "boa noite", "menu"):
         return AJUDA
     if n in ("lista", "/lista", "tudo", "o que tenho", "o que eu tenho", "o que falta", "pendencias", "agenda"):
@@ -649,6 +728,7 @@ def rodar():
             CONHECIMENTO["txt"] = base64.b64decode(j_c["content"]).decode("utf-8", "replace")
     if not WA_TOKEN or not WA_FONE or not GH:
         sys.exit("ERRO: faltam as chaves WHATSAPP_TOKEN, WHATSAPP_PHONE_ID e DADOS_TOKEN.")
+    rasc_carregar()
     est, sha = carregar()
     ref = agora()
     mudou = False
@@ -705,6 +785,9 @@ def rodar():
         enviar(chat, tratar(est, texto, ref))
     dono = est.get("dono")
     if dono:
+        # 1b) rascunhos novos esperando aprovação
+        for t in rasc_novos():
+            enviar(dono, t)
         # 2) lembretes na hora
         for t in lembretes(est, ref):
             enviar(dono, t)
@@ -723,6 +806,7 @@ def rodar():
             mudou = True
     if mudou:
         guardar(est, sha)
+    rasc_guardar()
     limpar_fila(est.get("vistos", []))
     manter_vivo(ref)
     print("ok: %d mensagens, %d pendentes" % (novas, len(pendentes(est))))

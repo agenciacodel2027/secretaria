@@ -99,7 +99,7 @@ def pensar(est, texto, ref, extras, anotar):
             print("aviso: IA ocupada (limite)")
             return None
         except anthropic.APIStatusError as e:
-            print("aviso: IA recusou (%s)" % e.status_code)
+            print("aviso: IA recusou (%s) %s" % (e.status_code, str(getattr(e, "message", e))[:400]))
             return None
         except anthropic.APIConnectionError:
             print("aviso: IA sem conexão")

@@ -5,6 +5,7 @@
 # - De manhã manda o resumo: atrasadas, hoje, amanhã, clientes para retornar, sites fora do ar.
 # A agenda fica no repositório PRIVADO agencia-dados (secretaria.json).
 # Nada pessoal é impresso no log (o repositório do robô é público).
+import cerebro
 import base64, datetime as dt, html, json, os, re, sys, unicodedata, urllib.error, urllib.parse, urllib.request
 
 GH = os.environ.get("DADOS_TOKEN", "")
@@ -441,6 +442,19 @@ def tratar_divida(est, texto, n):
     return None
 
 
+SO_ANOTAR = {"sim": False}
+CONHECIMENTO = {"txt": ""}
+
+
+def anotar_tarefa(est, texto, ref):
+    """A IA pediu para anotar: usa o caminho normal de anotação."""
+    SO_ANOTAR["sim"] = True
+    try:
+        return tratar(est, texto, ref)
+    finally:
+        SO_ANOTAR["sim"] = False
+
+
 def tratar(est, texto, ref):
     """Responde uma mensagem do dono. Devolve o texto da resposta."""
     n = sem_acento(texto.strip()).strip(" .!?")
@@ -494,6 +508,14 @@ def tratar(est, texto, ref):
         ps = [t for t in pendentes(est) if (t.get("tipo") or "trabalho") == tp]
         tit = "Compromissos pessoais" if tp == "pessoal" else "Trabalho"
         return ("<b>%s (%d)</b>\n" % (tit, len(ps)) + "\n".join(linha(t, ref) for t in ps)) if ps else tit + ": nada pendente."
+    if cerebro.ligado() and not SO_ANOTAR["sim"]:
+        ps = pendentes(est)
+        extras = [("Tarefas pendentes (%d)" % len(ps), "\n".join(linha(t, ref) for t in ps[:60])),
+                  ("Dívidas", lista_dividas(est)),
+                  ("O que a Rosinha sabe (empresas, metas, regras)", CONHECIMENTO["txt"])]
+        r = cerebro.pensar(est, texto, ref, extras, lambda t: anotar_tarefa(est, t, ref))
+        if r:
+            return r
     # tarefa nova
     bruto = texto.strip()
     forcado = None
@@ -618,6 +640,10 @@ def manter_vivo(ref):
 
 
 def rodar():
+    if cerebro.ligado():
+        st_c, j_c = gh("GET", "/contents/secretaria-conhecimento.md")
+        if st_c == 200 and j_c.get("content"):
+            CONHECIMENTO["txt"] = base64.b64decode(j_c["content"]).decode("utf-8", "replace")
     if not WA_TOKEN or not WA_FONE or not GH:
         sys.exit("ERRO: faltam as chaves WHATSAPP_TOKEN, WHATSAPP_PHONE_ID e DADOS_TOKEN.")
     est, sha = carregar()

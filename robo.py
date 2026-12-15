@@ -43,6 +43,25 @@ def carregar():
     return json.loads(base64.b64decode(j["content"]).decode("utf-8")), j["sha"]
 
 
+FILA = "secretaria-fila.json"
+
+
+def limpar_fila(vistos):
+    """Tira da caixa de entrada as mensagens já tratadas. Se a ponte gravou ao mesmo tempo, tenta na próxima rodada."""
+    st, j = gh("GET", "/contents/" + FILA)
+    if st != 200:
+        return
+    try:
+        fila = json.loads(base64.b64decode(j["content"]).decode("utf-8") or "[]")
+    except ValueError:
+        fila = []
+    resto = [m for m in fila if m.get("id") not in vistos]
+    if len(resto) == len(fila):
+        return
+    gh("PUT", "/contents/" + FILA, {"message": "Caixa de entrada da secretária", "sha": j["sha"],
+                                    "content": base64.b64encode(json.dumps(resto, ensure_ascii=False).encode()).decode()})
+
+
 def novo_estado():
     return {"dono": None, "offset": 0, "seq": 0, "tarefas": [], "projetos": [], "ultimo": {}, "em": 0}
 
@@ -615,6 +634,13 @@ def rodar():
         entrada = json.loads(os.environ.get("ENTRADA") or "[]")
     except ValueError:
         entrada = []
+    # caixa de entrada da ponte (secretaria-fila.json): nada se perde se um disparo for cancelado
+    st_f, j_f = gh("GET", "/contents/" + FILA)
+    if st_f == 200:
+        try:
+            entrada = entrada + json.loads(base64.b64decode(j_f["content"]).decode("utf-8") or "[]")
+        except ValueError:
+            pass
     vistos = est.setdefault("vistos", [])
     for msg in entrada:
         if msg.get("id") in vistos:
@@ -667,6 +693,7 @@ def rodar():
             mudou = True
     if mudou:
         guardar(est, sha)
+    limpar_fila(est.get("vistos", []))
     manter_vivo(ref)
     print("ok: %d mensagens, %d pendentes" % (novas, len(pendentes(est))))
 

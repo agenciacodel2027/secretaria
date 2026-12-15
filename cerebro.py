@@ -11,7 +11,8 @@ import os
 
 CHAVE = os.environ.get("ANTHROPIC_API_KEY", "")
 MODELO = "claude-opus-5-5"
-MAX_CONVERSA = 12  # últimas trocas guardadas como memória
+MAX_CONVERSA = 12
+ULTIMO_ERRO = {"txt": ""}  # últimas trocas guardadas como memória
 
 REGRAS = """Você é a Rosinha, secretária virtual do Marcão (Coromandel, MG), falando com ele pelo WhatsApp.
 Você é uma assistente virtual e nunca finge ser gente.
@@ -97,9 +98,12 @@ def pensar(est, texto, ref, extras, anotar):
             )
         except anthropic.RateLimitError:
             print("aviso: IA ocupada (limite)")
+            ULTIMO_ERRO["txt"] = "limite de uso, tente em 1 minuto"
             return None
         except anthropic.APIStatusError as e:
-            print("aviso: IA recusou (%s) %s" % (e.status_code, str(getattr(e, "message", e))[:400]))
+            msg = str(getattr(e, "message", e))
+            print("aviso: IA recusou (%s) %s" % (e.status_code, msg[:400]))
+            ULTIMO_ERRO["txt"] = "falta crédito na conta da IA" if "credit balance" in msg else "erro %s" % e.status_code
             return None
         except anthropic.APIConnectionError:
             print("aviso: IA sem conexão")

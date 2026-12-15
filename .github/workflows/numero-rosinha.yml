@@ -1,0 +1,19 @@
+name: Numero da Rosinha (uso unico)
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  ver:
+    if: github.repository == 'agenciacodel2027/secretaria'
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          r=$(curl -s "https://graph.facebook.com/v21.0/$PID?fields=display_phone_number,verified_name,code_verification_status,quality_rating,name_status,platform_type,status" -H "Authorization: Bearer $TK")
+          c=$(printf '%s' "$r" | base64 -w0)
+          sha=$(curl -s -H "Authorization: Bearer $DT" https://api.github.com/repos/agenciacodel2027/agencia-dados/contents/secretaria-numero.json | python3 -c "import json,sys;print(json.load(sys.stdin).get('sha',''))" 2>/dev/null)
+          body=$(python3 -c "import json,sys;d={'message':'numero da Rosinha','content':sys.argv[1]};s=sys.argv[2];d.update({'sha':s} if s else {});print(json.dumps(d))" "$c" "$sha")
+          curl -s -o /dev/null -w "gravado %{http_code}\n" -X PUT -H "Authorization: Bearer $DT" https://api.github.com/repos/agenciacodel2027/agencia-dados/contents/secretaria-numero.json -d "$body"
+        env:
+          PID: ${{ secrets.WHATSAPP_PHONE_ID }}
+          TK: ${{ secrets.WHATSAPP_TOKEN }}
+          DT: ${{ secrets.DADOS_TOKEN }}

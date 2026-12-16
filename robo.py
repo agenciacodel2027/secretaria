@@ -597,17 +597,16 @@ def tratar(est, texto, ref):
         if r:
             return r
         if not re.match(r"^(anota|anotar|lembra|lembrar|marca|marcar|agenda|agendar|reuniao|reunião)\b", sem_acento(texto.strip()), flags=re.I):
-            return ("🤖 Minha parte inteligente falhou agora (%s). Tenta de novo daqui a pouco. Para eu anotar, comece com <b>anota</b>."
-                    % (cerebro.ULTIMO_ERRO["txt"] or "sem conexão"))
+            print("aviso: IA falhou:", cerebro.ULTIMO_ERRO["txt"] or "sem conexão")
+            return "Marcão, deu um probleminha aqui e não consegui pensar direito agora. Me manda de novo daqui a pouco? Se for pra anotar, começa com <b>anota</b>."
     elif not SO_ANOTAR["sim"]:
         # Sem IA: conversa não vira tarefa. Só anota se ele pedir ou se tiver data/hora.
         pedido = re.match(r"^(anota|anotar|anote|lembra|lembrar|lembre|marca|marcar|agenda|agendar|reuniao|pagar|ligar|pessoal|trabalho|agencia)\b", sem_acento(texto.strip()).lower())
         if conversa_solta:
-            return AJUDA
+            return "Oi, Marcão! Tô aqui. Me fala o que precisa que eu anoto ou te passo a agenda."
         if not pedido and (texto.strip().endswith("?") or not entender(texto.strip(), ref)[1]):
-            return ("Oi! 🌹 Ainda não consigo conversar livre (minha parte inteligente está desligada), mas não vou anotar isso como tarefa.\n"
-                    "Para anotar, comece com <b>anota</b>. Ex.: <i>anota ligar pro Emanuel sexta 9h</i>\n"
-                    "Mande <b>menu</b> para ver o que eu sei fazer.")
+            return ("Marcão, agora não consigo te responder direito. Se for pra anotar, me manda começando com <b>anota</b>, "
+                    "tipo <i>anota ligar pro Emanuel sexta 9h</i>.")
     # tarefa nova
     bruto = re.sub(r"^(anota|anotar|anote)\s*(a[ií]|pra mim|ai)?\s*[:,\-]?\s*", "", texto.strip(), flags=re.I) or texto.strip()
     forcado = None

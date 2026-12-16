@@ -791,6 +791,9 @@ def rodar():
             enviar(chat, "Por enquanto eu entendo texto e áudio. 🙂")
             continue
         novas += 1
+        if msg.get("anotar"):  # a ponte já conversou com ele; aqui só anota e confirma com número e data
+            enviar(chat, anotar_tarefa(est, texto, ref))
+            continue
         enviar(chat, tratar(est, texto, ref))
     dono = est.get("dono")
     if dono:

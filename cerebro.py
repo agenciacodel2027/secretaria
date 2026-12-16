@@ -76,7 +76,7 @@ def ligado():
     return _gemini_ok() or _claude_ok()
 
 
-RESERVAS_GEMINI = ["gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.5-flash", "gemini-2.5-flash-lite"]
+RESERVAS_GEMINI = ["gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.1-flash-lite"]
 
 
 def _gemini(sistema, conversa, texto, anotar):

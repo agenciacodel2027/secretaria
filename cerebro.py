@@ -10,6 +10,8 @@ import json
 import os
 
 CHAVE = os.environ.get("ANTHROPIC_API_KEY", "")
+GEMINI = os.environ.get("GEMINI_API_KEY", "")  # Google AI Studio: grátis no plano free
+MODELO_GEMINI = os.environ.get("ROSINHA_MODELO_GEMINI") or "gemini-flash-latest"
 MODELO = "claude-opus-5-5"
 MAX_CONVERSA = 12
 ULTIMO_ERRO = {"txt": ""}  # últimas trocas guardadas como memória
@@ -38,7 +40,8 @@ O que você NUNCA faz sozinha:
 - Misturar a empresa com a Prefeitura: a empresa nunca contrata com a Prefeitura e o cargo dele nunca entra em venda.
 
 Assuntos de lei, imposto ou eleição: dê a orientação geral e diga para confirmar com o contador ou o advogado.
-Se não souber, diga que não sabe e o que precisaria para descobrir."""
+Se não souber, diga que não sabe e o que precisaria para descobrir.
+Se ele só puxar conversa (oi, eae, tudo bem), responda como gente educada e curta, pergunte no que pode ajudar. Nunca anote conversa como tarefa."""
 
 FERRAMENTAS = [
     {"type": "web_search_20260318", "name": "web_search", "max_uses": 4,
@@ -54,9 +57,83 @@ FERRAMENTAS = [
 ]
 
 
-def ligado():
-    # Sem crédito na conta da IA, ela fica desligada e a Rosinha volta a ser só de comandos (grátis).
+def _claude_ok():
+    # ROSINHA_IA=desligada desliga só o Claude (que é pago). O Gemini grátis continua.
     return bool(CHAVE) and os.environ.get("ROSINHA_IA", "ligada") != "desligada" and "crédito" not in ULTIMO_ERRO["txt"]
+
+
+def _gemini_ok():
+    return bool(GEMINI) and os.environ.get("ROSINHA_IA", "") != "nenhuma"
+
+
+def ligado():
+    return _gemini_ok() or _claude_ok()
+
+
+RESERVAS_GEMINI = ["gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.5-flash", "gemini-2.5-flash-lite"]
+
+
+def _gemini(sistema, conversa, texto, anotar):
+    """Tenta o modelo principal e, se estiver cheio (503/429/404) ou lento, os reservas."""
+    for modelo in [MODELO_GEMINI] + [m for m in RESERVAS_GEMINI if m != MODELO_GEMINI]:
+        resposta, anotados, tentar_outro = _gemini_um(modelo, sistema, conversa, texto, anotar)
+        if resposta or anotados or not tentar_outro:
+            if resposta:
+                ULTIMO_ERRO["txt"] = ""
+            return resposta, anotados
+    return None, []
+
+
+def _gemini_um(modelo, sistema, conversa, texto, anotar):
+    """Conversa pelo Gemini (API REST direta, sem instalar nada). Devolve (resposta, anotados)."""
+    import urllib.error, urllib.request
+    url = "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent" % modelo
+    conteudo = [{"role": "model" if m["papel"] == "assistant" else "user", "parts": [{"text": m["texto"]}]}
+                for m in conversa[-MAX_CONVERSA:]]
+    conteudo.append({"role": "user", "parts": [{"text": texto}]})
+    ferramenta = {"functionDeclarations": [{
+        "name": "anotar_tarefa",
+        "description": FERRAMENTAS[1]["description"],
+        "parameters": {"type": "object", "required": ["texto"],
+                       "properties": {"texto": {"type": "string", "description": FERRAMENTAS[1]["input_schema"]["properties"]["texto"]["description"]}}}}]}
+    anotados = []
+    for _ in range(4):
+        corpo = {"systemInstruction": {"parts": [{"text": sistema}]}, "contents": conteudo,
+                 "tools": [ferramenta], "generationConfig": {"temperature": 0.6, "maxOutputTokens": 2000}}
+        req = urllib.request.Request(url, data=json.dumps(corpo).encode("utf-8"),
+                                     headers={"Content-Type": "application/json", "x-goog-api-key": GEMINI})
+        try:
+            with urllib.request.urlopen(req, timeout=40) as resp:
+                j = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            try:
+                det = json.loads(e.read().decode("utf-8")).get("error", {}).get("message", "")
+            except Exception:
+                det = ""
+            print("aviso: Gemini recusou (%s) %s" % (e.code, det[:300]))
+            ULTIMO_ERRO["txt"] = "limite do Gemini, tente em 1 minuto" if e.code == 429 else "erro %s no Gemini" % e.code
+            return None, anotados, e.code in (404, 429, 500, 503) and not anotados
+        except Exception as e:
+            print("aviso: Gemini sem conexão", type(e).__name__)
+            ULTIMO_ERRO["txt"] = "sem conexão com o Gemini"
+            return None, anotados, not anotados
+        cands = j.get("candidates") or []
+        if not cands:
+            return None, anotados, False
+        partes = (cands[0].get("content") or {}).get("parts") or []
+        chamadas = [pt["functionCall"] for pt in partes if pt.get("functionCall")]
+        if not chamadas:
+            return "".join(pt.get("text", "") for pt in partes if not pt.get("thought")).strip() or None, anotados, False
+        conteudo.append({"role": "model", "parts": partes})
+        respostas = []
+        for c in chamadas:
+            t = (c.get("args") or {}).get("texto", "")
+            feito = anotar(t) if t else "faltou o texto da tarefa"
+            if t:
+                anotados.append(feito)
+            respostas.append({"functionResponse": {"name": c.get("name", "anotar_tarefa"), "response": {"resultado": feito}}})
+        conteudo.append({"role": "user", "parts": respostas})
+    return None, anotados, False
 
 
 def _contexto(est, ref, extras):
@@ -70,7 +147,20 @@ def _contexto(est, ref, extras):
 def pensar(est, texto, ref, extras, anotar):
     """Responde a mensagem com IA. extras = [(título, texto)] com dados dela.
     anotar(texto) -> resposta da anotação. Devolve texto (com *negrito*) ou None se falhar."""
-    if not CHAVE:
+    conversa = est.setdefault("conversa", [])
+    if _gemini_ok():
+        sistema_txt = REGRAS + "\n\n" + _contexto(est, ref, extras)
+        resposta, anotados = _gemini(sistema_txt, conversa, texto, anotar)
+        if anotados:
+            resposta = "\n".join(anotados) + ("\n\n" + resposta if resposta else "")
+        if resposta:
+            conversa.append({"papel": "user", "texto": texto[:2000]})
+            conversa.append({"papel": "assistant", "texto": resposta[:3000]})
+            est["conversa"] = conversa[-MAX_CONVERSA * 2:]
+            return resposta
+        if not _claude_ok():
+            return None
+    if not _claude_ok():
         return None
     try:
         import anthropic

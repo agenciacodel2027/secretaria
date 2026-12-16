@@ -432,11 +432,11 @@ def rasc_comando(n, ref):
     return "🗑 R%d descartado. Nada foi publicado." % r["n"]
 
 
-AJUDA = ("Oi! Sou a sua secretária. Pode escrever ou mandar áudio. É só me escrever do jeito que você fala:\n\n"
+AJUDA = ("Oi! Sou a Rosinha, sua secretária. 🌹 Pode escrever ou mandar áudio:\n\n"
          "• <i>reunião com a Nova Kasa amanhã às 14h</i>\n"
          "• <i>pagar o DAS dia 20</i>\n"
          "• <i>ligar pro Emanuel sexta 9h, me avisa 2 horas antes</i>\n"
-         "• <i>registrar o domínio da agência</i> (sem data: entra na lista)\n"
+         "• <i>anota registrar o domínio da agência</i> (sem data: comece com <b>anota</b>)\n"
          "• <i>pessoal: dentista quinta 15h</i> (marca como pessoal 👤)\n\n"
          "Comandos:\n"
          "<b>lista</b> · tudo o que falta\n<b>pessoal</b> · só os compromissos pessoais (👤)\n<b>hoje</b> · <b>amanhã</b> · <b>semana</b>\n"
@@ -537,8 +537,9 @@ def tratar(est, texto, ref):
         rr = rasc_comando(n.lower(), ref)
         if rr:
             return rr
-    if n in ("/start", "/ajuda", "ajuda", "oi", "ola", "oi secretaria", "ola secretaria", "secretaria", "bom dia", "boa tarde", "boa noite", "menu"):
+    if n.lower() in ("/start", "/ajuda", "ajuda", "menu", "comandos"):
         return AJUDA
+    conversa_solta = bool(re.match(r"^(oi+|ola|eae|eai|e ai|opa|fala|salve|bom dia|boa tarde|boa noite|tudo bem|tudo bom|blz|beleza|obrigad[oa]|valeu|rosinha|secretaria)\b", n.lower())) and len(n) < 40
     if n in ("lista", "/lista", "tudo", "o que tenho", "o que eu tenho", "o que falta", "pendencias", "agenda"):
         ps = pendentes(est)
         return ("<b>Tudo o que falta (%d)</b>\n" % len(ps) + "\n".join(linha(t, ref) for t in ps)) if ps else "Nada pendente. 🎉"
@@ -595,11 +596,20 @@ def tratar(est, texto, ref):
         r = cerebro.pensar(est, texto, ref, extras, lambda t: anotar_tarefa(est, t, ref))
         if r:
             return r
-        if "crédito" not in cerebro.ULTIMO_ERRO["txt"] and not re.match(r"^(anota|anotar|lembra|lembrar|marca|marcar|agenda|agendar|reuniao|reunião)\b", sem_acento(texto.strip()), flags=re.I):
-            return ("🤖 Minha parte inteligente está fora agora (%s). Para eu anotar, comece com <b>anota</b>. "
-                    "Comandos: hoje, semana, lista, dívidas." % (cerebro.ULTIMO_ERRO["txt"] or "sem conexão"))
+        if not re.match(r"^(anota|anotar|lembra|lembrar|marca|marcar|agenda|agendar|reuniao|reunião)\b", sem_acento(texto.strip()), flags=re.I):
+            return ("🤖 Minha parte inteligente falhou agora (%s). Tenta de novo daqui a pouco. Para eu anotar, comece com <b>anota</b>."
+                    % (cerebro.ULTIMO_ERRO["txt"] or "sem conexão"))
+    elif not SO_ANOTAR["sim"]:
+        # Sem IA: conversa não vira tarefa. Só anota se ele pedir ou se tiver data/hora.
+        pedido = re.match(r"^(anota|anotar|anote|lembra|lembrar|lembre|marca|marcar|agenda|agendar|reuniao|pagar|ligar|pessoal|trabalho|agencia)\b", sem_acento(texto.strip()).lower())
+        if conversa_solta:
+            return AJUDA
+        if not pedido and (texto.strip().endswith("?") or not entender(texto.strip(), ref)[1]):
+            return ("Oi! 🌹 Ainda não consigo conversar livre (minha parte inteligente está desligada), mas não vou anotar isso como tarefa.\n"
+                    "Para anotar, comece com <b>anota</b>. Ex.: <i>anota ligar pro Emanuel sexta 9h</i>\n"
+                    "Mande <b>menu</b> para ver o que eu sei fazer.")
     # tarefa nova
-    bruto = texto.strip()
+    bruto = re.sub(r"^(anota|anotar|anote)\s*(a[ií]|pra mim|ai)?\s*[:,\-]?\s*", "", texto.strip(), flags=re.I) or texto.strip()
     forcado = None
     mp = re.match(r"^(pessoal|particular|trabalho|agencia|agência)\s*[:\-]\s*", bruto, flags=re.I)
     if mp:
